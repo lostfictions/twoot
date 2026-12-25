@@ -4,7 +4,11 @@ import { randomUUID } from "node:crypto";
 
 import { login, type mastodon } from "masto";
 
-import { WAIT_TIME_BETWEEN_REPLIES, doWithRetryAndTimeout } from "./util.js";
+import {
+  WAIT_TIME_BETWEEN_REPLIES,
+  doWithRetryAndTimeout,
+  withTimeout,
+} from "./util.js";
 
 import type { StatusOrText, Status, MastoAPIConfig } from "./index.js";
 
@@ -46,14 +50,11 @@ export async function postToot(
     }
   }
 
-  await Promise.race([
+  await withTimeout(
     Promise.all(mediaIds.map((id) => client.v2.mediaAttachments.waitFor(id))),
-    setTimeout(300_000).then(() => {
-      throw new Error(
-        "Timeout exceeded while waiting for Mastodon uploaded media to process!",
-      );
-    }),
-  ]);
+    300_000,
+    "Timeout exceeded while waiting for Mastodon uploaded media to process!",
+  );
 
   const idempotencyKey = randomUUID();
 

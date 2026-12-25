@@ -8,6 +8,25 @@ import type { mastodon } from "masto";
 import type { MastoAPIConfig, BskyAPIConfig } from "./index.js";
 import type { BskyPostResult } from "./skeet.js";
 
+/** Rejects if `promise` takes longer than `ms`. */
+export async function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string,
+): Promise<T> {
+  const ac = new AbortController();
+  try {
+    return await Promise.race([
+      promise,
+      setTimeout(ms, undefined, { signal: ac.signal }).then(() => {
+        throw new Error(message);
+      }),
+    ]);
+  } finally {
+    ac.abort();
+  }
+}
+
 /**
  * Kludge (or superstition) to try to avoid hitting API rate limits. Should be
  * made configurable -- or rate limiting should just be handled better.
@@ -41,26 +60,18 @@ export async function doWithRetryAndTimeout<T extends () => Promise<any>>(
   fn: T,
   context: string,
 ): Promise<T extends () => Promise<infer U> ? U : never> {
-  return retry(
-    () =>
-      Promise.race([
-        fn(),
-        // unsure if maxRetryTime option below times out the first call
-        setTimeout(30_000).then(() => {
-          throw new Error("Timeout exceeded!");
-        }),
-      ]),
-    {
-      retries: 5,
-      maxTimeout: 10_000,
-      maxRetryTime: 20_000,
-      onRetry(e, attempt) {
-        console.warn(
-          `Error in retry block! (Attempt ${attempt})\n`,
-          `Context: ${context}\n`,
-          e,
-        );
-      },
+  return retry(() => withTimeout(fn(), 30_000, "Timeout exceeded!"), {
+    retries: 5,
+    maxTimeout: 10_000,
+    // FIXME: `maxRetryTime` is the *total* time across all retries, so should
+    // probably be longer if we want to retry calls that hang.
+    maxRetryTime: 20_000,
+    onRetry(e, attempt) {
+      console.warn(
+        `Error in retry block! (Attempt ${attempt})\n`,
+        `Context: ${context}\n`,
+        e,
+      );
     },
-  );
+  });
 }
